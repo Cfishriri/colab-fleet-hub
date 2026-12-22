@@ -82,9 +82,10 @@ document.addEventListener('click',async e=>{
  }
  pending=true;updateButtons();el('actionNote').textContent='正在处理…';
  try{const r=await fetch('/api/v1/cli/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  if(!r.ok)throw Error();el('actionNote').textContent=alias+' · '+({'sync':'余额与会话已刷新','watch/start':'已开始蹲卡','watch/stop':'已请求停止；正在处理的申请可能仍会成功。'}[action]);
+  let payload=null;try{payload=await r.json()}catch{}
+  if(!r.ok)throw Error(payload?.error_code||('HTTP '+r.status));el('actionNote').textContent=alias+' · '+({'sync':'余额与会话已刷新','watch/start':'已开始蹲卡','watch/stop':'已请求停止；正在处理的申请可能仍会成功。'}[action]);
   await watchStatus();if(action==='sync')await load();
- }catch{el('actionNote').textContent='操作未确认，请核对账号配置、登录状态与间隔，再刷新查看。'}finally{pending=false;updateButtons()}
+ }catch(err){el('actionNote').textContent='操作失败（'+(err?.message||'unknown')+'）：请核对账号配置、登录状态、colab CLI 路径或间隔，再刷新查看。'}finally{pending=false;updateButtons()}
 });
 el('refresh').onclick=()=>{load();watchStatus()};load();watchStatus();setInterval(load,30000);setInterval(watchStatus,5000);setInterval(tick,1000);
 </script></body></html>'''

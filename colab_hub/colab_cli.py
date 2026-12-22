@@ -2,13 +2,29 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
+import shutil
 import subprocess
 
 from .models import external_path, redact, utc_now, validate_id
 from .profiles import configured, proxy_env
 
 GPUS = ("H100", "A100", "G4", "L4", "T4")
+
+
+def _colab_bin():
+    explicit = os.environ.get("COLAB_CLI_BIN")
+    if explicit and Path(explicit).is_file():
+        return explicit
+    found = shutil.which("colab")
+    if found:
+        return found
+    for name in ("colab.exe", "colab"):
+        candidate = Path.home() / ".local" / "bin" / name
+        if candidate.is_file():
+            return str(candidate)
+    return "colab"
 
 
 class ColabError(RuntimeError):
@@ -18,7 +34,7 @@ class ColabError(RuntimeError):
 
 
 def _run(*args, config_path=None, account=None, runner=None, code=None, timeout=90):
-    cmd = ["colab"]
+    cmd = ["colab" if runner is not None else _colab_bin()]
     env = {k: v for k, v in os.environ.items() if not k.startswith("COLAB_HUB_PROXY_") and k not in {
         "HF_TOKEN", "HUGGINGFACE_TOKEN", "HUGGING_FACE_HUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
         "GOOGLE_APPLICATION_CREDENTIALS", "PASSWORD"}}
