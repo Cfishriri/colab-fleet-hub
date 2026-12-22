@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "colab-fleet-hub"
+version = "0.1.0"
+description = "Fishlab — Multi-account Google Colab experiment control plane with HuggingFace Private Repo durable persistence"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+hf = ["huggingface_hub>=0.36,<1"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+colab-hub = "colab_hub.cli:main"
+
+[tool.setuptools]
+packages = ["colab_hub", "colab_hub.adapters"]
