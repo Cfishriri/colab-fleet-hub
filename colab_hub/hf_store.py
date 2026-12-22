@@ -1,4 +1,4 @@
-"""One private model repo. All visible changes are conditional on a pinned branch head."""
+"""One private dataset or model repo. All visible changes are conditional on a pinned branch head."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -40,14 +40,24 @@ class RemoteMissing(FileNotFoundError):
     """Only a definitive server 404, never an offline SDK cache miss."""
 
 
+def parse_repo(repo_id, repo_type=None):
+    parts = repo_id.split("/") if isinstance(repo_id, str) else []
+    if len(parts) == 3 and parts[0] in ("datasets", "models"):
+        repo_type = parts.pop(0)[:-1]
+    if repo_type is None:
+        repo_type = os.getenv("HF_REPO_TYPE", "model")
+    if repo_type not in ("model", "dataset") or len(parts) != 2:
+        raise ValueError("expected a dataset or model repository: namespace/name")
+    return repo_type, "/".join(validate_id(part, "repository name") for part in parts)
+
+
 class HFStore:
-    def __init__(self, repo_id, *, api=None, branch="main", chunk_bytes=DEFAULT_CHUNK_BYTES,
+    def __init__(self, repo_id, *, repo_type: str | None = None, api=None, branch="main", chunk_bytes=DEFAULT_CHUNK_BYTES,
                  max_retries=6, sleep=time.sleep, scratch=None):
-        if not repo_id or len(repo_id.split("/")) != 2 or chunk_bytes <= 0:
-            raise ValueError("expected namespace/repository and positive chunk size")
-        for name in repo_id.split("/"):
-            validate_id(name)
-        self.repo_id, self.branch, self.chunk_bytes = repo_id, branch, chunk_bytes
+        self.repo_type, self.repo_id = parse_repo(repo_id, repo_type)
+        if chunk_bytes <= 0:
+            raise ValueError("expected positive chunk size")
+        self.branch, self.chunk_bytes = branch, chunk_bytes
         self.max_retries, self.sleep, self.scratch = max_retries, sleep, scratch
         self.lease = None
         if api is None:
@@ -73,13 +83,13 @@ class HFStore:
                 self.sleep((float(delay) if str(delay).isdigit() else 0) + random.SystemRandom().uniform(0, min(30, .5 * 2**attempt)))
 
     def head(self):
-        info = self._retry(lambda: self.api.repo_info(self.repo_id, revision=self.branch))
+        info = self._retry(lambda: self.api.repo_info(self.repo_id, repo_type=self.repo_type, revision=self.branch))
         if isinstance(info, dict):
             sha, private = info.get("sha"), info.get("private")
         else:
             sha, private = info.sha, info.private
         if private is not True or not sha:
-            raise ValueError("a private, initialized HF model repository is required")
+            raise ValueError("a private, initialized HF repository is required")
         return sha
 
     @contextmanager
@@ -87,7 +97,7 @@ class HFStore:
         safe_path(path)
         if hasattr(self.api, "download_file"):  # in-memory transport for offline tests
             try:
-                data = self._retry(lambda: self.api.download_file(self.repo_id, path, revision=revision))
+                data = self._retry(lambda: self.api.download_file(self.repo_id, path, repo_type=self.repo_type, revision=revision))
             except FileNotFoundError as e:
                 if type(e) is not FileNotFoundError:
                     raise
@@ -99,7 +109,7 @@ class HFStore:
         with tempfile.TemporaryDirectory(dir=self.scratch) as tmp:
             def fetch():
                 try:
-                    return self.api.hf_hub_download(self.repo_id, path, revision=revision, local_dir=tmp)
+                    return self.api.hf_hub_download(self.repo_id, path, repo_type=self.repo_type, revision=revision, local_dir=tmp)
                 except EntryNotFoundError as e:
                     if _status(e) == 404:
                         raise RemoteMissing(path) from None
@@ -144,7 +154,7 @@ class HFStore:
             ops.extend(CommitOperationDelete(path_in_repo=safe_path(k), is_folder=False) for k in deletes)
             if not ops:
                 return parent, result
-            commit = self.api.create_commit(repo_id=self.repo_id, repo_type="model", revision=self.branch,
+            commit = self.api.create_commit(repo_id=self.repo_id, repo_type=self.repo_type, revision=self.branch,
                                             parent_commit=parent, operations=ops, commit_message=message)
             return (commit["oid"] if isinstance(commit, dict) else commit.oid), result
         return self._retry(attempt)
@@ -212,12 +222,12 @@ class HFStore:
 
     def list_files(self, prefix, revision):
         if hasattr(self.api, "list_files"):
-            return self.api.list_files(self.repo_id, prefix=prefix, revision=revision)
+            return self.api.list_files(self.repo_id, repo_type=self.repo_type, prefix=prefix, revision=revision)
         from huggingface_hub.hf_api import RepoFile
         from huggingface_hub.errors import EntryNotFoundError
         def listing():
             try:
-                return [p.path for p in self.api.list_repo_tree(self.repo_id, path_in_repo=prefix.rstrip("/"),
+                return [p.path for p in self.api.list_repo_tree(self.repo_id, repo_type=self.repo_type, path_in_repo=prefix.rstrip("/"),
                             revision=revision, recursive=True) if isinstance(p, RepoFile)]
             except EntryNotFoundError as exc:
                 if _status(exc) != 404:

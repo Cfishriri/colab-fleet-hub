@@ -79,9 +79,11 @@ def compute_progress(done: int, total: int, *, kind: str = "train", stale: bool 
 
 
 def dashboard(state, now=None):
+    from .profiles import warnings
     now = _dt(now)
     results = {k: [v for _, v in sorted(state[k].items())] for k in ("accounts", "tasks", "leases", "workers")}
     results.update(runs=state["runs"], events=state["events"][-20:], progress={}, beijing=_iso(now))
+    results["warnings"] = warnings(results["accounts"])
     for a in results["accounts"]:
         a["warranty"] = warranty_countdown(a["warranty_end_at"], now=now) if a["type"] == "black" else None
     for task in results["tasks"]:

@@ -37,7 +37,8 @@ def detect_hardware() -> HardwareInfo:
         free = int(shutil.disk_usage(Path.cwd()).free)
     name = gpu_name.upper()
     gpu_class = "unknown"
-    for marker, label in (("H100", "H100_80G"), ("A100", "A100_80G" if vram >= 75 * 2**30 else "A100_40G"), ("L4", "L4_24G")):
+    for marker, label in (("H100", "H100_80G"), ("A100", "A100_80G" if vram >= 75 * 2**30 else "A100_40G"),
+                          ("L4", "L4_24G"), ("T4", "T4_16G"), ("RTX PRO 6000", "G4"), ("G4", "G4")):
         if marker in name:
             gpu_class = label
             break

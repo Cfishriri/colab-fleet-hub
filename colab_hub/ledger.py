@@ -87,6 +87,8 @@ def _read_json(path: Path, default: object) -> object:
 
 
 LIVE = {"running", "handoff"}
+# Local-only: a remote queue writer must never select local ADC/session files or proxy destinations.
+PROFILE_FIELDS = ("colab_config", "colab_adc_file", "proxy_url")
 
 
 def assert_fence(state, task_id, lease_id, fencing_token, now=None):
@@ -149,8 +151,9 @@ def _expire_stale(state, now):
 def _eligible(state, task, account, now):
     if account["status"] != "active" or account["current_task_id"] or account["type"] not in task["account_types"]:
         return False
-    if account["type"] == "black" and (task["storage_policy"] == "drive_required" or
-            (timestamp(account["warranty_end_at"]) - timestamp(now)).total_seconds() <= 1800):
+    if task["storage_policy"] == "drive_required" and not account["drive_trusted"]:
+        return False
+    if account["type"] == "black" and (timestamp(account["warranty_end_at"]) - timestamp(now)).total_seconds() <= 1800:
         return False
     if not task["authorized"] or task["status"] != "active" or task["assigned_lease_id"]:
         return False
@@ -164,13 +167,25 @@ class Ledger:
     def __init__(self, root, store=None):
         self.root, self.store = Path(root).resolve(), store
         self.root.mkdir(parents=True, exist_ok=True)
-        suffix = "local" if not store else sha256_bytes(encode([store.repo_id, store.branch]))[:16]
+        suffix = "local"
+        if store:
+            key = [store.repo_id, store.branch]  # preserve existing model cache names
+            if store.repo_type != "model":
+                key.append(store.repo_type)
+            suffix = sha256_bytes(encode(key))[:16]
         self.path = self.root / f"ledger-{suffix}.json"
+
+    def _local_profiles(self, state):
+        cached = _read_json(self.path, _empty())["accounts"]
+        for alias, row in state["accounts"].items():
+            for field in PROFILE_FIELDS:
+                row[field] = cached.get(alias, {}).get(field, "")
+        return state
 
     def snapshot(self):
         with _lock(self.path):
             if self.store:
-                state = _validate(self.store.state(self.store.head()) or _empty())
+                state = _validate(self._local_profiles(self.store.state(self.store.head()) or _empty()))
                 _atomic_json(self.path, state)
                 return state
             return _validate(_read_json(self.path, _empty()))
@@ -180,13 +195,18 @@ class Ledger:
         result = None
         def build(revision):
             nonlocal result
-            state = _validate((self.store.state(revision) if self.store else _read_json(self.path, None)) or _empty())
+            state = _validate(self._local_profiles(self.store.state(revision) or _empty()) if self.store
+                              else _read_json(self.path, _empty()))
             if any(row["id"] == op_id for row in state["events"]):
+                if isinstance(result, Account):  # commit succeeded, but its response was lost
+                    state["accounts"][result.alias].update({k: getattr(result, k) for k in PROFILE_FIELDS})
                 return {}, [], state
             result = edit(state)
             state["events"] = state["events"][-199:] + [dict(id=op_id, type=event, subject=subject, at=utc_now())]
-            digest = sha256_bytes(encode(_validate(state)))
-            adds = {CONTROL: encode(dict(state=state, sha256=digest))}
+            _validate(state)
+            shared = dict(state, accounts={alias: {k: v for k, v in row.items() if k not in PROFILE_FIELDS}
+                                           for alias, row in state["accounts"].items()})
+            adds = {CONTROL: encode(dict(state=shared, sha256=sha256_bytes(encode(shared))))}
             if event == "heartbeat":
                 worker = state["workers"][subject]
                 adds[f"workers/{subject}/heartbeat.json"] = encode(dict(data=worker, sha256=sha256_bytes(encode(worker))))
@@ -209,10 +229,12 @@ class Ledger:
 
     def update_account(self, alias, **changes):
         def edit(s):
-            if set(changes) - {"status", "balance_note", "warranty_end_at", "warranty_start_at", "connected_at"}:
+            if set(changes) - {"status", "balance_note", "warranty_end_at", "warranty_start_at", "connected_at",
+                               "drive_trusted", "colab_config", "colab_auth_mode", "colab_adc_file", "proxy_url",
+                               "cli_balance_cu", "cli_rate_per_hour", "cli_active_sessions", "cli_synced_at"}:
                 raise ValueError("immutable account field")
             row = _get(s["accounts"], alias)
-            row.update(changes)
+            row.update(to_jsonable(replace(Account(**row), **changes)))
             if row["status"] != "active" and row["current_task_id"]:
                 task_id = row["current_task_id"]
                 s["leases"][task_id]["state"] = s["tasks"][task_id]["status"] = "handoff"
@@ -396,6 +418,11 @@ class Ledger:
 
     def reclaim_lease(self, task_id, *, now=None):
         return self._finish(task_id, None, None, "expired", now)
+
+    def cached_warnings(self):
+        # Fast local watcher polling must not issue HF requests or block on a remote CAS.
+        from .profiles import warnings
+        return warnings(_read_json(self.path, _empty())["accounts"].values())
 
     def read_status(self):
         from .eta import dashboard

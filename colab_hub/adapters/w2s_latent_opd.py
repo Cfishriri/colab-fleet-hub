@@ -3,23 +3,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..hf_store import HFStore, RemoteMissing, sha256_file
+from ..hf_store import HFStore, RemoteMissing, parse_repo, sha256_file
 from ..models import safe_path
 from ..storage import DriveBackend, DriveMirrorBackend, NvmeHfBackend
 
 EVAL_TASKS = ("S0.4.eval", "D0.early", "L0.early", "D0.end", "L0.end")
 
 
-def build_backend(kind, *, root, hf_repo_id=None, store=None, worker=None, scratch=None):
+def build_backend(kind, *, root, hf_repo_id=None, hf_repo_type=None, store=None, worker=None, scratch=None):
     if kind == "drive":
         return DriveBackend(root)
     if kind not in ("hf-mirror", "hf-nvme"):
         raise ValueError("unsupported backend")
     cls = DriveMirrorBackend if kind == "hf-mirror" else NvmeHfBackend
-    return cls(root, store or HFStore(hf_repo_id, scratch=scratch), worker=worker)
+    return cls(root, store or HFStore(hf_repo_id, repo_type=hf_repo_type, scratch=scratch), worker=worker)
 
 
 def supported(task, hw, account):
+    if task.storage_policy == "drive_required" and not account.drive_trusted:
+        return False
     if task.model not in ("qwen4", "qwen17"):
         return False
     if task.kind == "train" and (task.arm not in ("D0", "L0") or task.target_steps not in (100, 300)):
@@ -31,7 +33,7 @@ def supported(task, hw, account):
     if task.kind in ("train", "wave0"):
         large = task.model == "qwen4"
         vram, ram = (75, 145) if large else (38, 80)
-        space = (132 if large else 76) if account.type == "black" else (85 if large else 52)
+        space = (132 if large else 76) if not account.drive_trusted else (85 if large else 52)
     elif task.kind == "eval":
         vram, ram, space = 21, 20, 25
     else:
@@ -40,14 +42,16 @@ def supported(task, hw, account):
                                                        (vram, ram, space), strict=True))
 
 
-def runner_args(task, account, lease, repo_id, *, hours=22.5):
-    black = account.type == "black"
-    base = Path("/content/colab_hub_runs" if black else "/content/drive/MyDrive/ColabHub")
+def runner_args(task, account, lease, repo_id, *, repo_type=None, hours=22.5):
+    repo_type, repo_id = parse_repo(repo_id, repo_type)
+    nvme = not account.drive_trusted
+    base = Path("/content/colab_hub_runs" if nvme else "/content/drive/MyDrive/ColabHub")
     args = [task.kind, "--drive-dir", str(base/task.run_id), "--model", task.model,
-            "--storage-backend", "hf-nvme" if black else "hf-mirror", "--hf-repo-id", repo_id,
+            "--storage-backend", "hf-nvme" if nvme else "hf-mirror", "--hf-repo-id", repo_id,
+            "--hf-repo-type", repo_type,
             "--account-alias", account.alias, "--worker-id", lease.worker_id, "--max-wall-hours", str(hours),
             "--save-every", str(task.save_every), "--durable-every", str(task.durable_every)]
-    if black:
+    if account.type == "black" and account.warranty_end_at:
         args.extend(["--warranty-end", account.warranty_end_at])
     if task.kind in ("train", "report"):
         args.extend(["--steps", str(task.target_steps)])

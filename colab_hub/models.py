@@ -5,7 +5,9 @@ from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 import re
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 import math
 import os
 
@@ -45,7 +47,39 @@ def redact(text: object) -> str:
         token = os.environ.get(key)
         if token:
             value = value.replace(token, "<redacted>")
+    value = re.sub(r'(?i)((?:https?|socks5h?)://)[^/\s"<>]+@', r"\1<redacted>@", value)
+    value = re.sub(r"(?:ya29\.|1//)[A-Za-z0-9._-]{8,}", "<redacted>", value)
     return re.sub(r"(?:hf_|ghp_|github_pat_)[a-zA-Z0-9_]{20,}|(?i:password)\s*[:=]\s*\S+", "<redacted>", value)
+
+
+def profile_path(value):
+    if not isinstance(value, str) or value != redact(value) or value.startswith("-") or "://" in value or any(
+            c in value for c in '\r\n\0{}="') or value.lower().startswith(("bearer ", "hf_", "ya29.", "1//")):
+        raise ValueError("expected a CLI file path, not credentials")
+    return value
+
+
+def external_path(value):
+    if not value or value.startswith(("//", "\\\\")):
+        raise ValueError("expected a local CLI profile path")
+    path = Path(profile_path(value)).expanduser().resolve()
+    if any((parent/".git").exists() for parent in path.parents):
+        raise ValueError("CLI credential files must be outside source repositories")
+    return path
+
+
+def proxy_display(value):
+    if not value:
+        return ""
+    try:
+        url = urlsplit(value)
+        if (url.scheme not in ("http", "https", "socks5", "socks5h") or not url.hostname or not url.port or
+                url.path not in ("", "/") or url.query or url.fragment or any(c.isspace() for c in value)):
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("expected an HTTP(S) or SOCKS5 proxy URL with port") from None
+    host = url.netloc.rsplit("@", 1)[-1]
+    return f"{url.scheme}://" + ("<redacted>@" if "@" in url.netloc else "") + host
 
 
 def validate_sha(value: str | None, name: str = "sha256") -> str | None:
@@ -85,6 +119,14 @@ class Account:
     balance_note: str = ""
     current_task_id: str | None = None
     last_seen_at: str | None = None
+    colab_config: str = ""
+    colab_auth_mode: str = "oauth2"
+    colab_adc_file: str = ""
+    proxy_url: str = ""
+    cli_balance_cu: float | None = None
+    cli_rate_per_hour: float | None = None
+    cli_active_sessions: tuple[dict, ...] = ()
+    cli_synced_at: str | None = None
 
     def __post_init__(self) -> None:
         validate_id(self.alias, "account alias")
@@ -92,7 +134,25 @@ class Account:
             raise ValueError("account type must be white or black")
         if self.status not in {"active", "retired", "disabled"}:
             raise ValueError("invalid account status")
-        for val in (self.connected_at, self.warranty_start_at, self.warranty_end_at, self.last_seen_at):
+        if self.colab_auth_mode not in ("oauth2", "adc") or type(self.drive_trusted) is not bool:
+            raise ValueError("invalid account configuration")
+        profile_path(self.colab_config)
+        profile_path(self.colab_adc_file)
+        if self.colab_adc_file and external_path(self.colab_adc_file) == (external_path(self.colab_config) if self.colab_config else None):
+            raise ValueError("ADC and sessions require separate files")
+        if not isinstance(self.proxy_url, str):
+            raise ValueError("invalid proxy URL")
+        object.__setattr__(self, "proxy_url", proxy_display(self.proxy_url))
+        if any(v is not None and (type(v) not in (int, float) or not math.isfinite(v))
+               for v in (self.cli_balance_cu, self.cli_rate_per_hour)):
+            raise ValueError("invalid compute units")
+        if not isinstance(self.cli_active_sessions, (list, tuple)) or not all(
+                isinstance(x, dict) and not set(x) - {"name", "orphan", "endpoint", "hardware", "shape", "variant"}
+                and all(isinstance(v, str) or (k == "orphan" and isinstance(v, bool)) for k, v in x.items())
+                for x in self.cli_active_sessions):
+            raise ValueError("invalid session summary")
+        object.__setattr__(self, "cli_active_sessions", tuple(self.cli_active_sessions))
+        for val in (self.connected_at, self.warranty_start_at, self.warranty_end_at, self.last_seen_at, self.cli_synced_at):
             if val is not None:
                 timestamp(val)
         if self.type == "black" and self.drive_trusted:
