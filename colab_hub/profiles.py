@@ -14,9 +14,9 @@ import tempfile
 from .models import external_path, proxy_display, validate_id
 
 
-def profile_options(args, current=None):
+def profile_options(args, current=None, *, root=None):
     mode = args.colab_auth or getattr(current, "colab_auth_mode", "oauth2")
-    profile = Path.home()/".colab_hub"/"profiles"/validate_id(args.alias, "account alias")
+    profile = (root or Path.home()/".colab_hub")/"profiles"/validate_id(args.alias, "account alias")
     config, adc = args.colab_config, args.colab_adc_file
     if mode == "adc":
         config = config or (current.colab_config if current and current.colab_auth_mode == mode else "") or str(profile/"sessions.json")
@@ -66,12 +66,16 @@ def _client_config():
     try:
         resource = resources.files("colab_cli").joinpath("oauth_config.json")
     except ModuleNotFoundError:
-        root = subprocess.run(["uv", "tool", "dir"], capture_output=True, text=True, check=True, timeout=10).stdout.strip()
-        resource, = (Path(root)/"google-colab-cli").glob("**/site-packages/colab_cli/oauth_config.json")
+        # Explorer may not inherit the shell's uv PATH when starting the Windows launcher.
+        root = Path(os.environ["APPDATA"])/"uv"/"tools" if os.name == "nt" else None
+        if not root or not (root/"google-colab-cli").is_dir() or os.getenv("UV_TOOL_DIR"):
+            root = Path(subprocess.run(["uv", "tool", "dir"], capture_output=True, text=True,
+                                       check=True, timeout=10).stdout.strip())
+        resource, = (root/"google-colab-cli").glob("**/site-packages/colab_cli/oauth_config.json")
     return json.loads(resource.read_text(encoding="utf8"))
 
 
-def _authorize(account):
+def begin_consent(account):
     from google_auth_oauthlib.flow import InstalledAppFlow
     scopes = ["openid", "https://www.googleapis.com/auth/userinfo.email",
               "https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/colaboratory"]
@@ -81,10 +85,19 @@ def _authorize(account):
         flow.oauth2session.trust_env = False
         flow.oauth2session.proxies.update(http=routes["HTTP_PROXY"], https=routes["HTTPS_PROXY"])
     url, _ = flow.authorization_url(prompt="consent", token_usage="remote")
+    return flow, url
+
+
+def _authorize(account):
+    flow, url = begin_consent(account)
     print("Authorize this account in a browser:\n" + url, file=sys.stderr)
     code = getpass("Authorization code (hidden): ").strip()
+    return exchange_code(flow, code)
+
+
+def exchange_code(flow, code):
     flow.oauth2session.scope = None
-    response = flow.fetch_token(code=code)
+    response = flow.fetch_token(code=code, timeout=45)
     if "https://www.googleapis.com/auth/colaboratory" not in response.get("scope", ""):
         raise ValueError("Colab scope not granted")
     c = flow.credentials
@@ -121,6 +134,12 @@ def login(account):
     """Explicit interactive login, never called from a watcher, HTTP handler or sync."""
     if account.colab_auth_mode != "adc" or not sys.stdin.isatty() or not sys.stderr.isatty():
         raise ValueError("login requires a human terminal and an ADC account")
+    return save_adc(account, lambda: _authorize(account))
+
+
+def save_adc(account, authorize):
+    if account.colab_auth_mode != "adc" or account.status != "active":
+        raise ValueError("expected an active ADC account")
     path = external_path(account.colab_adc_file)
     if path.exists() or path.is_symlink():
         raise ValueError("ADC already exists; choose a fresh isolated profile")
@@ -132,7 +151,7 @@ def login(account):
             tmp = Path(f.name)
         try:
             _owner_only(tmp)
-            data = _authorize(account)
+            data = authorize()
             tmp.write_text(json.dumps(data), encoding="utf8")
             os.link(tmp, path)  # atomic, fails rather than replacing an existing profile
         finally:

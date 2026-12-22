@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fishlab — Colab Fleet Hub · Colab Hub 多号多卡控制面</title>
+<style>
+:root{font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;color:#172f39;background:#f3f6f7;--accent:#006f63;--dim:#50646f;--line:#d5dfe2;--danger:#a13325;accent-color:var(--accent);caret-color:var(--accent);font-variant-numeric:tabular-nums;scrollbar-color:#a2b6bb #f3f6f7}
+*{box-sizing:border-box}body{margin:0 auto;padding:0 clamp(16px,4vw,60px) 64px;max-width:1550px}header,.row,.tools,nav,.actions,h1{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.row{justify-content:space-between}header{padding:24px 0 16px}h1{font-size:26px;line-height:1.2;letter-spacing:-.02em;margin:0}h1 span{font-size:16px;color:var(--dim);font-weight:500}svg{color:var(--accent)}nav{border-block:1px solid var(--line);gap:22px;padding:10px 0}a{color:var(--accent);text-underline-offset:4px}nav a{color:inherit;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}#clock{margin-left:auto}#connection{display:inline-flex;align-items:center;gap:8px;overflow-wrap:anywhere;font-size:14px}#connection:before{content:'';width:9px;height:9px;border-radius:50%;background:#82939b;flex:none}#connection.ok:before{background:#07875f}#connection.bad:before{background:var(--danger)}
+h2{font-size:20px;margin:0;letter-spacing:.01em}h3{margin:0;font-size:16px}section{margin:28px 0;scroll-margin-top:16px}section>.row{margin-bottom:10px}p{margin:6px 0}small,.dim,#clock,.help{font-size:14px;color:var(--dim)}small{display:block}b,strong{font-weight:640}.bad,.danger{color:var(--danger)}.ok{color:var(--accent)}.notice:not(:empty),#error:not(:empty){background:#fff3da;color:#804009;border:1px solid #e4c98f;padding:10px 14px;margin:10px 0;white-space:pre-line;overflow-wrap:anywhere;border-radius:6px}#feedback:not(:empty){position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#183943;color:white;z-index:5;max-width:92vw;width:max-content;padding:12px 18px;border-radius:6px;box-shadow:0 6px 22px #0002;overflow-wrap:anywhere}#feedback.bad{background:#872d20}
+.panel,details,dialog{background:white;border:1px solid var(--line);border-radius:8px;min-width:0;overflow-wrap:anywhere}details{margin:10px 0}summary{cursor:pointer;color:var(--accent);padding:12px 16px;font-weight:600}details[open]>summary{border-bottom:1px solid var(--line)}.empty{padding:18px;color:var(--dim)}button,select,input{font:inherit;color:inherit;background:white;border:1px solid #9baeb7;border-radius:5px;padding:7px 11px;min-height:38px;max-width:100%;min-width:0}button{cursor:pointer;font-weight:550;line-height:1.35}button:enabled:hover,summary:hover{background:#e9f5f1}button:active{transform:translateY(1px)}button:disabled{cursor:not-allowed;color:#667780;background:#f1f4f5;border-color:var(--line);font-weight:400}.primary{color:white;background:var(--accent);border-color:var(--accent)}.primary:enabled:hover{background:#005449}.danger:enabled:hover{background:#fff0ec}.quiet{border-color:transparent;background:transparent}.actions{gap:6px}.actions button,.actions select{font-size:14px;padding:6px 9px;min-height:34px}.actions select{max-width:160px}button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #118b89;outline-offset:2px}::selection{background:#bcefe6;color:#133733}input::placeholder{color:#60747e}label{display:grid;gap:5px;color:var(--dim);font-size:14px}label :is(input,select){color:#163541;font-size:15px}input[type=checkbox]{width:17px;min-height:17px}.check{display:flex;gap:6px;align-items:center;min-height:40px}form,.pad{padding:16px}.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));align-items:end;gap:14px}.tools{align-items:end}.tools select{max-width:245px}.tools label{flex:1;min-width:120px}.tools input{width:110px}.form .wide{grid-column:1/-1}[hidden]{display:none!important}.preset{padding:15px 16px 0}.preset+.tools{padding-top:10px}.preset+.tools input{width:100%}.preset+.tools label:first-child{flex:1.4}.preset+.tools select{max-width:100%}
+table{width:100%;text-align:left;border-spacing:0;table-layout:fixed}th,td{padding:12px 14px;vertical-align:middle;overflow-wrap:anywhere}th{font-size:14px;font-weight:550;color:var(--dim);background:#e8eff1}th:first-child{border-radius:7px 0 0}th:last-child{border-radius:0 7px 0 0}td{border-top:1px solid var(--line)}tbody tr:hover{background:#fafcfb}td small{margin-top:3px}.white,.black,.badge{display:inline-block;font-size:13px;line-height:1.65;border-radius:4px;padding:1px 6px;margin-right:6px;font-weight:550;background:#e7eff1;color:#314e5c}.white{background:#e0efff;color:#184c83}.black{background:#263b46;color:white}.badge.ok{color:#006451;background:#dcf3e9}.badge.bad{color:#9e3022;background:#fff0e9}#accounts th:first-child{width:22%}#accounts th:nth-child(2){width:15%}#accounts th:last-child{width:29%}#tasks th:first-child{width:25%}#tasks th:nth-child(2){width:18%}#tasks th:last-child{width:34%}#tasks .tools{padding:12px 14px}#tasks .tools label{max-width:230px}#tasks .tools .help{margin-left:auto;max-width:52ch}.metric{font-size:18px;font-weight:650}progress{display:block;width:100%;height:12px;margin:8px 0}article{display:grid;grid-template-columns:1.1fr 1fr 1fr;align-items:center;gap:20px;padding:16px}article+article{border-top:1px solid var(--line)}dialog{width:min(460px,94vw);padding:0;color:inherit}dialog::backdrop{background:#0f253660}dialog form{display:grid;gap:14px;padding:24px}dialog input{width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}#fallback:empty{display:none}
+@media(max-width:1020px){#accounts th:last-child,#tasks th:last-child{width:30%}th,td{padding:10px}article{grid-template-columns:1fr 1fr}article>:first-child{grid-column:1/-1}#tasks .tools .help{margin:0;max-width:100%}.tools label{max-width:100%}}
+@media(max-width:830px){#capacity .tools label:nth-child(2){flex-basis:174px}body{padding-bottom:50px}header{padding-top:18px}h1{font-size:23px}nav{gap:10px 16px}nav a{font-size:14px}#clock{margin:0;font-size:13px}section{margin-top:22px}table,tbody,tr,td{display:block}thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}tr{padding:14px}tr+tr{border-top:1px solid var(--line)}td{display:grid;grid-template-columns:123px minmax(0,1fr);gap:8px;border:0;padding:5px 0}td:before{content:attr(data-title);color:var(--dim);font-size:13px}td:first-child,td.operations{display:block}td:first-child:before,td.operations:before{display:none}td:first-child{font-weight:620;padding-top:0}td:first-child small{font-weight:400}.operations{padding:10px 0 0}.actions button{min-height:38px}.tools select,.tools input{width:100%;max-width:100%}.tools{gap:12px}.tools>button.primary{flex:auto}article{grid-template-columns:1fr;gap:9px}#feedback:not(:empty){bottom:10px}.metric{font-size:16px}}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:enter .16s ease-out}@keyframes enter{from{opacity:.7;transform:translateY(10px)}}}
+</style></head><body>
+<header><h1><svg width="34" height="32" viewBox="0 0 34 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" aria-hidden="true"><path d="M3 8 12 14Q23 4 32 16Q23 28 12 18L3 24Z"/><path d="M13 14q6 1 7 8M24 14h2"/></svg>Fishlab <span>Colab Fleet Hub</span></h1>
+<div class="actions"><span id="connection">正在连接…</span><button id="refresh">刷新面板</button><button class="primary" data-action="sync-all">一键刷新全部余额</button></div></header>
+<nav><a href="#profiles">账号管理</a><a href="#capacity">等卡监控</a><a href="#queue">任务队列</a><a href="#activity">实验进度</a><span id="clock"></span></nav>
+<div id="error" role="alert"></div><div id="feedback" role="status"></div>
+<main>
+<section id="profiles"><div class="row"><h2>账号台账</h2><span class="dim" id="accountSummary"></span></div>
+<div class="notice" role="status" id="warnings"></div>
+<details id="newAccount"><summary>+ 添加账号</summary>
+<form id="accountForm" class="form" autocomplete="off">
+<label>账号别名<input name="alias" placeholder="如 white-01" maxlength="100" pattern="[A-Za-z0-9_@+][A-Za-z0-9_.@+\-]*" required></label>
+<label>账号类型<select name="type"><option value="white">白号 · 长期</option><option value="black">黑号 · 限期</option></select></label>
+<label>认证方式<select name="colab_auth_mode"><option value="adc">ADC · 独立授权（推荐）</option><option value="oauth2">OAuth2 · 已登录的首号</option></select></label>
+<label class="check"><input name="no_drive" type="checkbox" checked>纯 CLI 无 Drive</label>
+<label hidden>质保天数<input name="warranty_days" type="number" min="1" max="3650" value="3" disabled required></label>
+<label>独立代理（选填）<input name="proxy_url" placeholder="http://127.0.0.1:30809"></label>
+<label>余额备注（选填）<input name="balance_note" maxlength="300" placeholder="仅填写非敏感备注"></label>
+<button class="primary">保存账号</button><span class="wide help">新号保存后点「授权登录」。代理只填地址和端口，不要填写密码。黑号始终使用临时磁盘。</span>
+</form></details><div id="accounts" class="panel"><div class="empty">正在读取账号…</div></div></section>
+<section id="capacity"><div class="row"><h2>等卡监控</h2><span class="dim">每号最多 20 轮，分配成功即停</span></div>
+<div class="panel"><div class="tools pad">
+<label>等卡账号<select id="watchAlias"></select></label><label>卡型顺位<select id="gpuOrder"><option value="H100,G4,A100">H100 → G4 → A100</option><option>H100</option><option>G4</option><option>A100</option><option>L4</option></select></label>
+<label>间隔（分钟）<input id="minutes" type="number" min="3" max="1440" value="12" required></label>
+<button data-action="watch/start" class="primary">开始蹲卡</button><button data-action="watch/stop">停止蹲卡</button><button data-action="sync">刷新余额</button></div>
+<div id="watch"></div></div><p class="help">申请成功后可能立即扣费，不会自动跑任务。停止蹲卡不会释放会话，请在账号台账中点「停掉在线卡」。</p></section>
+<section id="queue"><div class="row"><h2>任务队列</h2><span class="dim" id="taskSummary">新增任务默认未授权</span></div>
+<div class="panel"><div class="preset"><h3>Stage 1a</h3><p class="help">准备数据 → Wave 0 → D0 100 步 → L0 100 步 → S0 分片评测。只创建计划，不会启动实验。</p></div>
+<form class="tools" id="presetForm">
+<label>实验 ID<input name="run_id" required value="stage1a-r01" maxlength="120"></label>
+<label>模型<select name="model"><option>qwen4</option><option>qwen17</option></select></label>
+<label>评测分片数<input name="shard_count" type="number" min="1" max="256" required value="4"></label>
+<label>HF 耐久间隔（步）<input name="durable_every" type="number" min="1" required value="50"></label>
+<button class="primary">一键生成 Stage 1a 实验队列</button></form></div>
+<details><summary>+ 新建单个任务</summary><form id="taskForm" class="form">
+<label>任务类型<select name="kind"><option value="prepare">准备数据 · prepare</option><option value="wave0">校准 · wave0</option><option value="train">训练 · train</option><option value="eval">评测 · eval</option><option value="report">报告 · report</option></select></label>
+<label>任务 ID<input name="task_id" placeholder="如 d0-100" maxlength="140" required></label>
+<label>实验 ID<input name="run_id" value="stage1a-r01" maxlength="120" required></label>
+<label>模型<select name="model"><option>qwen4</option><option>qwen17</option></select></label>
+<label hidden>训练臂<select name="arm" disabled><option>D0</option><option>L0</option></select></label>
+<label hidden>目标步数<select name="target_steps" disabled><option>100</option><option>300</option></select></label>
+<label hidden>评测名<select name="eval_task" disabled><option>S0.4.eval</option><option>D0.early</option><option>L0.early</option><option>D0.end</option><option>L0.end</option></select></label>
+<label>前置任务 ID<input name="depends_on" placeholder="选填，用英文逗号分隔"></label><label>优先级<input name="priority" type="number" value="0" required></label><button class="primary">新建任务</button></form></details>
+<div class="panel" id="tasks"><div class="tools"><label>派发 / 引导账号<select id="alias"></select></label><label>在线 CLI 会话<select id="session"></select></label><span class="help">授权后符合条件的卡可以认领。复制引导代码仅用于已准备好环境的网页版 Colab。</span></div>
+<div id="taskRows"></div></div><pre id="fallback"></pre></section>
+<section id="activity"><div class="row"><h2>实验进度</h2><span class="dim">北京时间 · 每 30 秒同步</span></div><div class="panel" id="progress"><div class="empty">正在读取心跳…</div></div></section>
+</main>
+<dialog id="login" aria-labelledby="loginTitle"><form id="loginForm" autocomplete="off">
+<h2 id="loginTitle">授权登录</h2><div>请在无痕窗口打开授权页，核对 Google 账号后同意授权。复制页面显示的授权码，在 10 分钟内粘贴到下方。</div>
+<a target="_blank" rel="noopener noreferrer" id="loginUrl">打开 Google 授权页</a>
+<label>一次性授权码<input type="password" id="authCode" required maxlength="4096" autocomplete="off" spellcheck="false"></label>
+<div class="row"><button type="button" id="closeLogin">取消</button><button class="primary">完成授权</button></div></form></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=value=>String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const bj=x=>x?new Date(x).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
+const num=(n,digits=2)=>n==null?'—':Number(n).toFixed(digits), gib=n=>n?num(n/2**30,1):'—';
+const timer=x=>x?`<span data-end="${esc(x)}">计算中…</span>`:'—';
+const labels={planned:'待授权',active:'已放行',running:'运行中',complete:'已完成',cancelled:'已取消',retired:'已退役',paused:'已暂停',handoff:'交接中',failed:'失败',starting:'准备中',checking:'查询会话',requesting:'正在申请',waiting:'等待中',stopping:'正在停止',stopped:'已停止',exhausted:'已达轮次上限',allocated:'已分配',503:'503 无库存',412:'412 已达上限',allocated_sync_failed:'已分配，台账同步失败',launching:'派发中',finished:'派发已结束',prepare:'准备数据',wave0:'校准',eval:'评测',train:'训练',report:'报告'};
+const label=k=>esc(Object.hasOwn(labels,k)?labels[k]:k);
+const badge=k=>`<span class="badge ${['running','allocated','complete','active'].includes(k)?'ok':k==='failed'?'bad':''}">${label(k)}</span>`;
+const button=(action,text,style='',disabled=false)=>`<button data-action="${action}" class="${style}" ${disabled?'disabled':''}>${text}</button>`;
+const options=rows=>rows.map(([value,text])=>`<option value="${esc(value)}">${esc(text)}</option>`).join('');
+const activeWatch=w=>['starting','checking','requesting','waiting','stopping'].includes(w?.status);
+const named=a=>(a?.cli_active_sessions||[]).filter(s=>s.name&&s.name!=='?'&&!s.orphan);
+let state=null, watches={}, loginState=null, pending=false, loading=false, toast;
+function table(cols,rows,empty){
+ if(!rows.length)return `<div class="empty">${empty}</div>`;
+ const header=cols.map(c=>`<th scope="col">${c}</th>`).join('');
+ return `<table><thead><tr>${header}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((v,i)=>`<td class="${cols[i]==='操作'?'operations':''}" data-title="${cols[i]}"><div>${v}</div></td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function choices(id,rows,empty){
+ const el=$(id), old=el.value;
+ el.innerHTML=options(rows.length?rows:[['',empty]]);el.disabled=!rows.length;
+ if(rows.some(r=>r[0]===old))el.value=old;
+}
+function tick(){
+ $('clock').textContent='北京时间 '+bj(Date.now());
+ document.querySelectorAll('[data-end]').forEach(el=>{
+  const s=Math.max(0,Math.floor((Date.parse(el.dataset.end)-Date.now())/1000));
+  el.textContent=s?`${Math.floor(s/3600)} 时 ${Math.floor(s/60)%60} 分 ${s%60} 秒`:'已到期';el.className=s<3600?'bad':'';
+ });
+}
+function notify(text,bad=false){
+ clearTimeout(toast);$('feedback').textContent=text;$('feedback').className=bad?'bad':'';
+ if(text)toast=setTimeout(()=>$('feedback').textContent='',bad?12000:6000);
+}
+const errors={forbidden_origin:'请从本机面板打开并重试',invalid_request:'请检查填写内容、重复 ID、实验模型和当前状态',not_authorized:'任务尚未放行、前置任务未完成或账号不符合要求',lease_conflict:'租约仍有效或已回收，请刷新',login_required:'请先登录该账号',login_unavailable:'无法打开 Google 授权，请检查官方 CLI 和登录组件',login_failed:'授权失败，请重新获取授权码并核对目录权限',session_changed:'会话已变化，请刷新余额后重新选择',colab_not_installed:'未找到官方 Colab CLI，请检查安装',sync_failed:'同步失败，请核对网络和 HF 私库权限'};
+async function api(path,body){
+ const response=await fetch('/api/v1/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const result=await response.json();if(!response.ok)throw Error(result.error_code||'HTTP_'+response.status);return result;
+}
+function renderAccounts(){
+ const active=state.accounts.filter(a=>a.status==='active'), choicesList=active.map(a=>[a.alias,a.alias]);
+ choices('alias',choicesList,'请先添加账号');choices('watchAlias',choicesList,'请先添加账号');
+ $('accountSummary').textContent=`${active.length} 个可用账号 · ${state.accounts.reduce((n,a)=>n+(a.cli_active_sessions||[]).length,0)} 个在线会话`;
+ $('accounts').innerHTML=table(['账号 / 当前任务','CLI 余额 / CU','在线会话 / 同步时间','接入 / 质保剩余','操作'],state.accounts.map(a=>{
+  const sessions=named(a), online=(a.cli_active_sessions||[]).map(s=>`${esc(s.orphan?'[?] 未绑定':s.name)} · ${esc(s.hardware)}`).join('<br>');
+  const black=a.type==='black', alive=a.status==='active';
+  const controls=[];
+  if(alive){
+   if(a.login_required)controls.push(button('login','授权登录','primary'));
+   controls.push(button('sync','刷新余额'),button('watch/start','开始蹲卡'),button('watch/stop','停止蹲卡'));
+  }
+  if(sessions.length)controls.push(`<select aria-label="要停止的会话">${options(sessions.map(s=>[s.name,s.name]))}</select>`,button('stop','停掉在线卡','danger'));
+  if(alive)controls.push(button('retire','退役','quiet danger'));
+  return [`<span class="${black?'black':'white'}">${black?'黑号':'白号'}</span><strong>${esc(a.alias)}</strong><small>${alive?esc(a.current_task_id||'空闲'):'已退役'} · ${esc(a.colab_auth_mode||'oauth2')} · ${a.drive_trusted?'Drive':'无 Drive'}</small><small>${esc(a.proxy_url||'系统网络')}</small>`,
+   `<span class="metric">${num(a.cli_balance_cu)}</span><small>${a.cli_rate_per_hour==null?'—':num(a.cli_rate_per_hour)+' CU/h'}</small>${a.balance_note&&!a.cli_synced_at?`<small>${esc(a.balance_note)}</small>`:''}`,
+   `${online||(a.cli_synced_at?'无在线会话':'—')}<small>${a.cli_synced_at?'同步于 '+bj(a.cli_synced_at):'尚未同步'}</small>`,
+   `${bj(a.connected_at)}<small>${black?timer(a.warranty?.at):'长期 · 无倒计时'}</small>${black?`<small>截止 ${bj(a.warranty_end_at)}</small>`:''}`,
+   `<div class="actions" data-alias="${esc(a.alias)}">${controls.join('')||'—'}</div>`];
+ }),'还没有账号。点击上方「添加账号」，新号建议使用 ADC 独立授权。');
+}
+function watchButtons(){
+ document.querySelectorAll('[data-action^="watch/"],[data-action="sync"]').forEach(b=>{
+  const alias=b.closest('[data-alias]')?.dataset.alias||$('watchAlias').value;
+  const active=activeWatch(watches[alias]), a=state?.accounts.find(x=>x.alias===alias);
+  b.disabled=!a||(b.dataset.action==='watch/start'&&(active||a.login_required))||(b.dataset.action==='watch/stop'&&!active);
+ });
+}
+async function watchStatus(){
+ try{
+  const d=await api('cli/watch');const allocated=Object.values(d.watchers).some(w=>w.status==='allocated'&&watches[w.alias]?.status!=='allocated');
+  watches=d.watchers;$('warnings').textContent=d.warnings.join('\n');
+  $('watch').innerHTML=table(['账号 / 会话','等卡状态','轮次','当前卡型','最近响应','下次尝试'],Object.values(watches).map(w=>[
+   `${esc(w.alias)}<small>${esc(w.session_name)}</small>`, badge(w.status),`${w.round} / ${w.max_rounds}`,esc(w.current_gpu),label(w.last_result),`${bj(w.next_attempt_at)}<small>${timer(w.next_attempt_at)}</small>`]),'尚未开始蹲卡。选好账号和卡型后，点击「开始蹲卡」。');
+  watchButtons();tick();if(allocated)load();
+ }catch{$('watch').textContent='暂时读不到等卡状态，请检查本地服务。'}
+}
+function renderProgress(){
+ $('progress').innerHTML=state.tasks.filter(t=>state.progress[t.task_id]?.lease.lease_id).map(t=>{
+  const p=state.progress[t.task_id],h=p.heartbeat;
+  return `<article><div><div class="row"><strong>${esc(t.task_id)}</strong>${esc(p.done)} / ${esc(p.total||'—')} ${t.kind==='eval'?'块':'步'}</div><progress aria-label="任务完成度" value="${esc(p.fraction)}" max="1"></progress><small>${esc(h.hardware?.gpu_name)} · ${esc(p.lease.account_alias)} · ${p.stale&&p.lease.state==='running'?'<b class="bad">心跳过期</b>':label(t.status)}</small></div>
+   <div>预计完成　${bj(p.eta?.at)}<br>22.5h 会话余量　${timer(p.session?.at)}<br>黑号质保剩余　${timer(p.warranty?.at)}</div>
+   <div class="dim">单步 / 块 ${num(h.step_seconds,1)} s　持久步 ${esc(h.durable_step)}<br>训练 / 采样峰值 ${gib(h.train_peak_bytes)} / ${gib(h.sample_peak_bytes)} GiB<br>同步 ${esc(h.sync_state)} · ${num(h.last_sync_seconds,1)} s<br>心跳 ${bj(h.updated_at)}</div></article>`;
+ }).join('')||'<div class="empty">暂无运行记录。卡认领任务并取得租约后，这里将显示进度和预计完成时间。</div>';
+}
+function renderTasks(){
+ if(!state)return;
+ const a=state.accounts.find(x=>x.alias===$('alias').value);
+ choices('session',named(a).map(s=>[s.name,`${s.name} · ${s.hardware}`]),'暂无会话');
+ const done=new Set(state.tasks.filter(t=>t.status==='complete').map(t=>t.task_id));
+ const order=['prepare','wave0','train','eval','report'];
+ const tasks=state.tasks.filter(t=>t.status!=='retired').sort((a,b)=>a.run_id.localeCompare(b.run_id)||order.indexOf(a.kind)-order.indexOf(b.kind)||a.task_id.localeCompare(b.task_id,'en',{numeric:true}));
+ $('taskSummary').textContent=`共 ${tasks.length} 项 · 待授权 ${tasks.filter(t=>t.status==='planned').length} · 已完成 ${done.size}`;
+ $('taskRows').innerHTML=table(['任务 / 分片','状态 / 优先级','租约与派发','操作'],tasks.map(t=>{
+  const lease=state.progress[t.task_id].lease, job=state.launches[t.task_id], actions=[];
+  const waiting=t.depends_on.filter(k=>!done.has(k)), busy=job&&['launching','running'].includes(job.status);
+  if(t.status==='planned')actions.push(button('activate','授权放行','primary'));
+  if(t.kind==='eval'&&!t.shard&&t.status==='planned')actions.push(button('split-eval','拆 4 片'));
+  if(t.authorized&&['active','running'].includes(t.status))actions.push(button('pause','暂停'));
+  if(t.authorized&&['paused','failed'].includes(t.status)&&!t.assigned_lease_id)actions.push(button('requeue','重新排队'));
+  if(t.authorized&&!['complete','cancelled'].includes(t.status))actions.push(button('cancel','取消','danger'));
+  if(['running','handoff'].includes(lease.state)&&Date.parse(lease.expires_at)<=Date.now())actions.push(button('reclaim','回收租约','danger'));
+  if(t.authorized&&t.status==='active')actions.push(button('launch','一键派发到 CLI 卡','primary',!a||a.current_task_id||!$('session').value||!state.connection.hf_repo_id||waiting.length||busy||t.storage_policy==='drive_required'));
+  if(!['complete','cancelled'].includes(t.status))actions.push(button('copy','复制引导代码','',!a));
+  const dispatch=job?`<div>${badge(job.status)}${esc(job.alias)} · ${esc(job.session)}<small class="bad">${esc(job.error_code||'')}</small></div>`:'';
+  return [`<strong>${esc(t.task_id)}</strong><small>${label(t.kind)} · ${esc(t.model)} ${esc(t.arm||t.eval_task||'')} ${esc(t.shard||'')} ${t.target_steps?esc(t.target_steps)+' 步':''}</small>`,
+   `${badge(t.status)}优先级 ${esc(t.priority)}<small>${t.authorized?'已授权':'未授权'}${waiting.length?' · 等待 '+waiting.map(esc).join('、'):''}</small>`,
+   `${dispatch}${lease.lease_id?`${esc(lease.worker_id)} / ${esc(lease.fencing_token)}<small>${esc(lease.state)} · ${bj(lease.expires_at)}</small>`:(dispatch?'':'—')}`,
+   `<div class="actions" data-task="${esc(t.task_id)}">${actions.join('')||'—'}</div>`];
+ }),'还没有任务。使用上方预设生成一组待授权任务，或单独新建。');
+}
+async function load(){
+ if(loading)return loading;
+ $('refresh').disabled=true;
+ loading=(async()=>{try{
+  const d=await api('status');state=d;
+  $('connection').textContent=d.connection.hf_repo_id?`HF ${d.connection.hf_repo_type}: ${d.connection.hf_repo_id}`:'仅本地模式';$('connection').className='ok';
+  $('warnings').textContent=d.warnings.join('\n');$('error').textContent='';
+  renderAccounts();renderTasks();renderProgress();watchButtons();tick();
+ }catch{$('connection').className='bad';if(!state)$('connection').textContent='连接失败';$('error').textContent='无法同步面板，数据可能已过期。请检查本地服务、网络或 HF 私库权限后刷新。'}
+ finally{$('refresh').disabled=false;loading=false}})();return loading;
+}
+async function perform(path,body,success){
+ if(pending){notify('上一步还在处理，请稍候。');return}pending=true;notify('正在处理…');
+ try{
+  const result=await api(path,body);
+  notify(typeof success==='function'?success(result):success);
+  if(path!=='cli/login/start'){
+   if(loading)await loading;
+   await Promise.all([load(),watchStatus()]);
+  }
+ }catch(err){notify((errors[err.message]||'操作失败，请检查登录与网络后再试')+'（'+err.message+'）',true)}finally{pending=false}
+}
+function fields(form){
+ const data=Object.fromEntries(new FormData(form));
+ for(const key of Object.keys(data)){
+  data[key]=form.elements[key].type==='number'||key==='target_steps'?Number(data[key]):data[key].trim();
+ }
+ return data;
+}
+function showField(input,show){input.disabled=!show;input.parentElement.hidden=!show}
+const accountForm=$('accountForm'),taskForm=$('taskForm');
+accountForm.onchange=()=>{
+ const black=accountForm.elements.type.value==='black';showField(accountForm.elements.warranty_days,black);
+ if(black)accountForm.elements.no_drive.checked=true;accountForm.elements.no_drive.disabled=black;
+};
+taskForm.onchange=()=>{
+ const f=taskForm.elements,k=f.kind.value;showField(f.arm,k==='train');showField(f.target_steps,['train','report'].includes(k));showField(f.eval_task,k==='eval');
+};
+accountForm.onsubmit=e=>{
+ e.preventDefault();const data={...fields(accountForm),no_drive:accountForm.elements.no_drive.checked};
+ perform('accounts/add',data,r=>{accountForm.reset();accountForm.onchange();$('newAccount').open=false;return r.login_required?'账号已保存，请点击「授权登录」。':'账号已保存，请刷新余额。'});
+};
+$('presetForm').onsubmit=e=>{
+ e.preventDefault();const data=fields(e.target);
+ perform('tasks/preset/stage1a',data,r=>{taskForm.elements.run_id.value=data.run_id;taskForm.elements.model.value=data.model;return `新建 ${r.created} 项，跳过 ${r.skipped} 项。新任务尚未授权。`});
+};
+taskForm.onsubmit=e=>{
+ e.preventDefault();perform('tasks/add',fields(taskForm),r=>{taskForm.elements.task_id.value='';taskForm.closest('details').open=false;return r.task_id+' 已加入计划，尚未授权。'});
+};
+function closeLogin(){loginState=null;$('authCode').value='';$('loginUrl').removeAttribute('href');$('login').close()}
+$('closeLogin').onclick=closeLogin;$('login').oncancel=closeLogin;
+$('loginForm').onsubmit=e=>{
+ e.preventDefault();if(!loginState||pending)return;const body={...loginState,code:$('authCode').value.trim()};closeLogin();
+ perform('cli/login/finish',body,r=>r.synced?'已授权并刷新余额。':'授权成功。余额暂时无法同步，请稍后刷新。');
+};
+async function copyBootstrap(task){
+ try{
+  const result=await api('bootstrap/'+encodeURIComponent(task)+'?account='+encodeURIComponent($('alias').value));$('fallback').textContent='';
+  try{await navigator.clipboard.writeText(result.script);notify('已复制。请在完成环境准备的 Colab 窗口执行。')}
+  catch{$('fallback').textContent=result.script;notify('浏览器未允许剪贴板写入，请手动复制队列下方的代码。')}
+ }catch{notify('生成失败，请刷新并核对账号。',true)}
+}
+const prompts={activate:'授权后，符合条件的运行时可以认领此任务并产生费用。确认放行？',pause:'暂停任务？运行中的任务将在安全边界交接。',cancel:'取消后无法重新排队。确认取消？',requeue:'重新排队后，已授权任务可以被认领。确认继续？','split-eval':'将评测拆为 4 个待授权分片，原任务将退役。确认拆分？',reclaim:'确认回收过期租约？原工作进程将无法继续提交。'};
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-action]');if(!button||button.disabled)return;
+ if(pending){notify('上一步还在处理，请稍候。');return}
+ const action=button.dataset.action,task_id=button.closest('[data-task]')?.dataset.task;
+ const group=button.closest('[data-alias]'),alias=group?.dataset.alias||(task_id?$('alias').value:$('watchAlias').value);
+ if(action==='sync-all')return perform('cli/sync',{},rows=>{
+  const failed=rows.filter(r=>!r.ok);return `已刷新 ${rows.length-failed.length} 个账号。`+failed.map(r=>r.alias+'：'+r.error_code).join('；');
+ });
+ if(!alias&&!task_id)return;
+ if(action==='copy')return copyBootstrap(task_id);
+ if(action==='login')return perform('cli/login/start',{alias},r=>{
+  loginState={alias,login_id:r.login_id};$('loginTitle').textContent='授权登录 · '+alias;$('loginUrl').href=r.authorization_url;$('login').showModal();return '';
+ });
+ if(action==='sync')return perform('cli/sync',{alias},'余额与在线会话已刷新。');
+ if(action==='watch/start'){
+  if(!$('minutes').reportValidity())return;
+  const gpus=$('gpuOrder').value.split(','),interval_minutes=Number($('minutes').value);
+  if(confirm(`${alias}：每 ${interval_minutes} 分钟按 ${gpus.join(' → ')} 顺序申请，最多 20 轮。分配后可能立即扣费，确认开始？`))perform('cli/watch/start',{alias,gpus,interval_minutes},'已开始蹲卡。');
+ }else if(action==='watch/stop')perform('cli/watch/stop',{alias},'已请求停止。正在处理的申请仍可能成功。');
+ else if(action==='stop'){
+  const session=group.querySelector('select').value;
+  if(confirm(`确认停掉 ${alias} 的在线卡 ${session}？正在运行的任务会中断，未同步数据可能丢失。`))perform('cli/stop',{alias,session},'已发送停卡指令，请刷新余额核对扣费。');
+ }else if(action==='retire'){
+  if(confirm(`确认退役 ${alias}？将停止蹲卡并请求任务交接，但不会停掉在线卡。`))perform('accounts/retire',{alias},'账号已退役，请确认不再使用的在线卡已停止。');
+ }else if(action==='launch'){
+  const session=$('session').value;
+  if(confirm(`将 ${task_id} 派发到 ${alias} / ${session}？仅向可信运行时派发，运行会消耗 CU。`))perform('cli/launch',{alias,session,task_id},'正在后台派发，取得有效租约后会显示为运行中。');
+ }else if(task_id&&Object.hasOwn(prompts,action)&&confirm(task_id+'：'+prompts[action])){
+  perform(action==='reclaim'?'leases/reclaim':'tasks/'+action,{task_id},'队列已更新。');
+ }
+});
+$('alias').onchange=renderTasks;$('watchAlias').onchange=watchButtons;
+$('refresh').onclick=()=>{load();watchStatus()};accountForm.onchange();taskForm.onchange();
+load();watchStatus();tick();setInterval(tick,1000);setInterval(watchStatus,5000);setInterval(load,30000);
+setInterval(()=>{if(Object.values(state?.launches||{}).some(x=>x.status==='launching'))load()},6000);
+</script></body></html>

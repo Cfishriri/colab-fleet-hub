@@ -4,10 +4,40 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..hf_store import HFStore, RemoteMissing, parse_repo, sha256_file
-from ..models import safe_path
+from ..models import TaskSpec, safe_path
 from ..storage import DriveBackend, DriveMirrorBackend, NvmeHfBackend
 
 EVAL_TASKS = ("S0.4.eval", "D0.early", "L0.early", "D0.end", "L0.end")
+
+
+def web_task(task_id, kind, run_id, model="qwen4", priority=0, depends_on=(), arm=None,
+             target_steps=None, eval_task=None, durable_every=50):
+    if isinstance(depends_on, str):
+        depends_on = [x.strip() for x in depends_on.split(",") if x.strip()]
+    if not isinstance(depends_on, (list, tuple)) or not all(isinstance(k, str) for k in depends_on):
+        raise ValueError("invalid dependencies")
+    if (model not in ("qwen4", "qwen17") or (kind in ("train", "report") and target_steps not in (100, 300))
+            or (kind == "train" and arm not in ("D0", "L0")) or (kind == "eval" and eval_task not in EVAL_TASKS)):
+        raise ValueError("unsupported task")
+    return TaskSpec(task_id, kind, run_id, model=model, priority=priority, depends_on=tuple(depends_on),
+                    arm=arm if kind == "train" else None, eval_task=eval_task if kind == "eval" else None,
+                    target_steps=target_steps if kind in ("train", "report") else None, durable_every=durable_every)
+
+
+def stage1a(run_id="stage1a-r01", model="qwen4", shard_count=4, durable_every=50):
+    if type(shard_count) is not int or not 1 <= shard_count <= 256:
+        raise ValueError("invalid evaluation shard count")
+    tasks = []
+    for suffix, kind, arm in (("prep", "prepare", None), ("wave0", "wave0", None),
+                              ("d0-100", "train", "D0"), ("l0-100", "train", "L0")):
+        deps = (tasks[-1].task_id,) if tasks else ()
+        tasks.append(web_task(f"{run_id}-{suffix}", kind, run_id, model, depends_on=deps, arm=arm,
+                              target_steps=100, durable_every=durable_every))
+    tail = tasks[-1].task_id
+    tasks.extend(TaskSpec(f"{run_id}-s0-eval-{i}-of-{shard_count}", "eval", run_id, model=model,
+                          depends_on=(tail,), eval_task="S0.4.eval", shard=f"{i}/{shard_count}",
+                          shard_count=shard_count, durable_every=durable_every) for i in range(shard_count))
+    return tasks
 
 
 def build_backend(kind, *, root, hf_repo_id=None, hf_repo_type=None, store=None, worker=None, scratch=None):

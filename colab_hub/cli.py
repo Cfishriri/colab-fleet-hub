@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import colab_cli, profiles
+from . import colab_cli, local_config, profiles
 from .bootstrap import claim_task
 from .watcher import DEFAULT_GPUS, watch_request
 from .hf_store import HFStore, sha256_file
@@ -24,7 +24,7 @@ class Parser(argparse.ArgumentParser):
 
 def _parser():
     parser = Parser(prog="colab-hub")
-    parser.add_argument("--root", default=os.getenv("COLAB_HUB_ROOT", str(Path.home()/".colab_hub")))
+    parser.add_argument("--root", default=os.getenv("COLAB_HUB_ROOT", str(local_config.default_root())))
     parser.add_argument("--hf-repo-id", default=os.getenv("HF_REPO_ID"))
     parser.add_argument("--hf-repo-type", choices=("model", "dataset"), default=os.getenv("HF_REPO_TYPE"))
     parser.add_argument("--json", action="store_true")
@@ -33,9 +33,14 @@ def _parser():
         p = sub.add_parser(name)
         p.add_argument("action", choices=choices.split())
         return p
+    config = group("config", "set show")
+    config.add_argument("--hf-repo-id", default=argparse.SUPPRESS)
+    config.add_argument("--hf-repo-type", choices=("model", "dataset"), default=argparse.SUPPRESS)
+    config.add_argument("--save-token", action="store_true")
     server = group("server", "start")
+    server.add_argument("--open", action="store_true")
     server.add_argument("--host", default="127.0.0.1")
-    server.add_argument("--port", type=int, default=8765)
+    server.add_argument("--port", type=int)
     sub.add_parser("status")
     account = group("accounts", "list add update retire")
     account.add_argument("--alias")
@@ -82,7 +87,7 @@ def _parser():
     cli.add_argument("--gpus", default=",".join(DEFAULT_GPUS))
     cli.add_argument("--interval-minutes", type=int, default=12)
     cli.add_argument("--max-rounds", type=int, default=20)
-    cli.add_argument("--port", type=int, default=8765)
+    cli.add_argument("--port", type=int)
     return parser
 
 
@@ -132,12 +137,7 @@ def _cli(args, ledger):
         return colab_cli.provision(args.session, gpu=args.gpu, high_mem=args.high_mem, account=account)
     if action == "stop":
         return colab_cli.stop(args.session, account=account)
-    eligible = [t for t in ledger.candidates(alias) if t.authorized and t.storage_policy != "drive_required"
-                and (args.task_id is None or t.task_id == args.task_id)]
-    if not eligible:
-        raise AuthorizationError("no authorized, runnable task for this CLI account")
-    if not ledger.store:
-        raise ValueError("cli launch requires a shared HF ledger")
+    colab_cli.check_launch(ledger, alias, args.task_id)
     return colab_cli.launch_bootstrap(args.session, repo_url_or_zip=args.repo_zip, account_alias=account.alias,
         account_type=account.type, hf_repo_id=ledger.store.repo_id, hf_repo_type=ledger.store.repo_type,
         task_id=args.task_id, account=account)
@@ -148,7 +148,7 @@ def dispatch(args, ledger):
     if cmd == "cli":
         return _cli(args, ledger)
     if cmd == "server":
-        return serve(ledger, args.host, args.port)
+        return serve(ledger, args.host, args.port, open_browser=args.open)
     if cmd == "status":
         return ledger.read_status()
     if cmd == "accounts":
@@ -162,11 +162,11 @@ def dispatch(args, ledger):
                 end = end or (timestamp(start)+timedelta(days=3)).isoformat()
             return ledger.add_account(Account(args.alias, args.type, connected_at=connected, warranty_start_at=start,
                 warranty_end_at=end, drive_trusted=args.type == "white" and not args.no_drive,
-                balance_note=args.balance_note or "", **profiles.profile_options(args)))
+                balance_note=args.balance_note or "", **profiles.profile_options(args, root=ledger.root)))
         if action == "update":
             changes = dict(drive_trusted=False if args.no_drive else None, connected_at=args.connected_at, warranty_start_at=args.warranty_start,
                            balance_note=args.balance_note, warranty_end_at=args.warranty_end,
-                           **profiles.profile_options(args, ledger.get_account(args.alias)))
+                           **profiles.profile_options(args, ledger.get_account(args.alias), root=ledger.root))
             return ledger.update_account(args.alias, **{k: v for k, v in changes.items() if v is not None})
         return ledger.retire_account(args.alias)
     if cmd == "queue":
@@ -218,8 +218,13 @@ def main(argv=None):
     try:
         args = _parser().parse_args([arg for arg in argv if arg != "--json"])
         watch = args.command == "cli" and args.action == "watch"
-        ledger = None if watch else Ledger(args.root, HFStore(args.hf_repo_id, repo_type=args.hf_repo_type) if args.hf_repo_id else None)
-        value = dispatch(args, ledger)
+        value = local_config.resolve(args)
+        if watch:
+            value = dispatch(args, None)
+        elif args.command != "config":
+            with local_config.runtime_token(args):
+                store = HFStore(args.hf_repo_id, repo_type=args.hf_repo_type) if args.hf_repo_id else None
+                value = dispatch(args, Ledger(args.root, store))
         if value is not None or args.command != "server":
             print(redact(json.dumps(to_jsonable(value), ensure_ascii=False, sort_keys=True,
                                     allow_nan=False, indent=None if json_mode else 2)))

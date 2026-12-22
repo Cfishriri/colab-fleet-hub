@@ -52,6 +52,12 @@ class GPUWatcherManager:
                 self._states[alias].update(status="stopping", next_attempt_at=None)
             return dict(self._states.get(alias, dict(alias=alias, status="stopped")))
 
+    def session_stopped(self, alias, session):
+        with self._lock:
+            row = self._states.get(alias)
+            if row and row["status"] == "allocated" and row["session_name"] == session:
+                row.update(status="stopped", last_result="stopped", updated_at=utc_now())
+
     def close(self):
         with self._lock:
             for event in self._running.values():
@@ -116,7 +122,8 @@ def watch_request(action, port, payload):
         if action == "status":
             conn.request("GET", path)
         else:
-            conn.request("POST", f"{path}/{action}", json.dumps(payload), {"Content-Type": "application/json"})
+            conn.request("POST", f"{path}/{action}", json.dumps(payload), {
+                "Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}", "Sec-Fetch-Site": "same-origin"})
         response = conn.getresponse()
         data = json.loads(response.read())
         if response.status != 200:

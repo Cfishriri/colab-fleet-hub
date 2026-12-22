@@ -202,6 +202,8 @@ class Ledger:
                     state["accounts"][result.alias].update({k: getattr(result, k) for k in PROFILE_FIELDS})
                 return {}, [], state
             result = edit(state)
+            if event == "task.plan" and not result["created"]:
+                return {}, [], state
             state["events"] = state["events"][-199:] + [dict(id=op_id, type=event, subject=subject, at=utc_now())]
             _validate(state)
             shared = dict(state, accounts={alias: {k: v for k, v in row.items() if k not in PROFILE_FIELDS}
@@ -250,16 +252,38 @@ class Ledger:
     def list_accounts(self):
         return [Account(**v) for _, v in sorted(self.snapshot()["accounts"].items())]
 
+    @staticmethod
+    def _insert_task(state, task):
+        if task.task_id in state["tasks"] or task.status != "planned" or task.authorized or task.assigned_lease_id:
+            raise AuthorizationError("only new, unauthorized planned tasks may be added")
+        run = state["runs"].setdefault(task.run_id, {"model": task.model})
+        if run["model"] != task.model:
+            raise ValueError("one model per run")
+        state["tasks"][task.task_id] = to_jsonable(task)
+        return task
+
     def add_task(self, task):
+        return self._change("task.add", task.task_id, lambda s: self._insert_task(s, task))
+
+    def add_plan(self, tasks):
+        """Insert a whole run in one CAS; retries never reset existing work or its authorization."""
         def edit(s):
-            if task.task_id in s["tasks"] or task.status != "planned" or task.authorized or task.assigned_lease_id:
-                raise AuthorizationError("only new, unauthorized planned tasks may be added")
-            run = s["runs"].setdefault(task.run_id, {"model": task.model})
-            if run["model"] != task.model:
-                raise ValueError("one model per run")
-            s["tasks"][task.task_id] = to_jsonable(task)
-            return task
-        return self._change("task.add", task.task_id, edit)
+            created = 0
+            for task in tasks:
+                current = s["tasks"].get(task.task_id)
+                if current:
+                    if any(current[key] != getattr(task, key) for key in
+                           ("run_id", "model", "kind", "arm", "target_steps", "eval_task", "shard")):
+                        raise LedgerError("conflicting preset task")
+                    continue
+                row = to_jsonable(task)
+                if any(old["status"] not in ("retired", "cancelled") and _overlap(old, row)
+                       for old in s["tasks"].values()):
+                    raise LedgerError("conflicting preset operation or evaluation partition")
+                self._insert_task(s, task)
+                created += 1
+            return dict(created=created, skipped=len(tasks)-created)
+        return self._change("task.plan", tasks[0].run_id, edit)
 
     def get_task(self, task_id):
         return from_jsonable(TaskSpec, _get(self.snapshot()["tasks"], task_id))

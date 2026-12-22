@@ -121,13 +121,16 @@ def stop(session_name, *, config_path=None, account=None, runner=None):
     return dict(ok=True, session=session_name)
 
 
-def sync(ledger, alias=None, *, runner=None):
-    accounts = [ledger.get_account(alias)] if alias else [a for a in ledger.list_accounts() if configured(a)]
+def sync(ledger, alias=None, *, runner=None, include_default=False):
+    accounts = [ledger.get_account(alias)] if alias else [a for a in ledger.list_accounts()
+        if configured(a) or (include_default and a.status == "active" and a.colab_auth_mode == "oauth2")]
     results = []
     for account in accounts:
         if account.status != "active":
             raise ValueError("inactive account")
         try:
+            if include_default and account.colab_auth_mode == "adc" and not Path(account.colab_adc_file).is_file():
+                raise ColabError("login_required")
             info = usage(account=account, runner=runner)
             active = sessions(account=account, runner=runner)
         except ColabError as exc:
@@ -141,6 +144,15 @@ def sync(ledger, alias=None, *, runner=None):
                                     balance_note=f"{balance:.2f} CU · {rate:.2f} CU/h · {len(active)} 在线")
         results.append(dict(alias=row.alias, ok=True, **info, sessions=active, synced_at=row.cli_synced_at))
     return results[0] if alias else results
+
+
+def check_launch(ledger, alias, task_id):
+    from .ledger import AuthorizationError
+    if not any(t.authorized and t.storage_policy != "drive_required" and (task_id is None or task_id == t.task_id)
+               for t in ledger.candidates(alias)):
+        raise AuthorizationError("no authorized, runnable task for this CLI account")
+    if not ledger.store:
+        raise ValueError("cli launch requires a shared HF ledger")
 
 
 def launch_bootstrap(session_name, *, repo_url_or_zip, account_alias, account_type, hf_repo_id,

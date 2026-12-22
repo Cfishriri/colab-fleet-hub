@@ -733,7 +733,7 @@ def test_cli_sync_and_watch_api_security_and_ui(tmp_path, monkeypatch, capsys):
         conn = HTTPConnection("127.0.0.1", server.server_port,timeout=5)
         try:
             conn.request("GET" if data is None else "POST", path, None if data is None else json.dumps(data),
-                {"Content-Type":"application/json", **headers})
+                {"Content-Type":"application/json", "Origin":"http://"+host, "Sec-Fetch-Site":"same-origin", **headers})
             response = conn.getresponse()
             assert response.status == expected
             raw = response.read().decode()
@@ -753,7 +753,7 @@ def test_cli_sync_and_watch_api_security_and_ui(tmp_path, monkeypatch, capsys):
         request(base+"watch/start",data,415,**{"Content-Type":"text/plain"})
         request(base+"watch/start",{**data,"interval_minutes":2},400)
         request(base+"watch/start",{**data,"task_id":"anything"},400)
-        request(base+"launch",data,404)
+        request(base+"launch",data,400)
         assert not manager.snapshot() and len(calls)==4
         assert request(base+"sync", data, Origin="http://"+host)["ok"]
         assert request(base+"watch/start",data,Origin="http://"+host)["status"] == "starting"
@@ -799,5 +799,290 @@ def test_detect_additional_cli_gpu_names_offline(monkeypatch):
     assert detect_hardware().gpu_class == "G4"
     props.name="Tesla T4"
     assert detect_hardware().gpu_class == "T4_16G"
+
+
+def test_connection_config_keyring_precedence_and_root_isolation(tmp_path, monkeypatch, capsys):
+    from colab_hub import cli, local_config
+    import os
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    for name in ('HF_REPO_ID', 'HF_REPO_TYPE', 'HF_TOKEN', 'COLAB_HUB_ROOT'):
+        monkeypatch.delenv(name, raising=False)
+    ring = {}
+    fake = SimpleNamespace(get_password=lambda service, key: ring.get((service, key)),
+                           set_password=lambda service, key, value: ring.update({(service,key): value}))
+    monkeypatch.setattr(local_config, '_keyring', lambda: fake)
+    monkeypatch.setattr(local_config, '_prompt_token', lambda: 'test-in-memory')
+    def invoke(*args, rc=0):
+        assert cli.main([*args, '--json']) == rc
+        text = capsys.readouterr().out
+        assert 'test-in-memory' not in text
+        return json.loads(text)
+    assert not invoke('config','show')['token_configured']
+    assert invoke('config','set','--hf-repo-id','ns/data','--hf-repo-type','dataset','--save-token')['token_configured']
+    assert ring == {('colab-fleet-hub','hf_token'):'test-in-memory'}
+    root = tmp_path/'.colab_hub'
+    data = json.loads((root/'hub.local.json').read_text())
+    assert data == dict(host='127.0.0.1', port=8765, hf_repo_id='ns/data', hf_repo_type='dataset')
+    assert invoke('--root',str(root),'config','show') == dict(data,token_configured=True)
+    calls = []
+    def store(repo_id,repo_type):
+        calls.append((repo_id, repo_type, os.getenv('HF_TOKEN')))
+        return HFStore(repo_id, repo_type=repo_type, api=FakeHub())
+    monkeypatch.setattr(cli, 'HFStore',store)
+    invoke('status')
+    assert calls == [('ns/data','dataset','test-in-memory')] and 'HF_TOKEN' not in os.environ
+    with monkeypatch.context() as patch:
+        def failure(*a, **kw):
+            raise ValueError('failure containing '+os.environ['HF_TOKEN'])
+        patch.setattr(cli,'HFStore',failure)
+        assert invoke('status',rc=2)['error_code']=='operation_failed' and 'HF_TOKEN' not in os.environ
+    ring_access = Mock(side_effect=AssertionError('isolated profile must not read Keyring'))
+    monkeypatch.setattr(local_config, '_keyring', ring_access)
+    invoke('--root',str(tmp_path/'other'),'status')
+    assert len(calls)==1
+    monkeypatch.setenv('HF_REPO_ID','ns/env'); monkeypatch.setenv('HF_TOKEN','from-env')
+    invoke('status'); invoke('--hf-repo-id','ns/cli','--hf-repo-type','dataset','status')
+    assert [c[0] for c in calls] == ['ns/data','ns/env','ns/cli'] and calls[-1][2]=='from-env'
+    ring_access.assert_not_called()
+    invoke('config','set','--hf-repo-id','ns/hf_'+'x'*25,rc=2)
+    assert json.loads((root/'hub.local.json').read_text()) == data
+
+
+def test_server_open_only_after_bind(tmp_path, monkeypatch):
+    from colab_hub import server
+    import socket
+    opened=[]
+    def open_browser(url):
+        with socket.create_connection(('127.0.0.1', int(url.rsplit(':',1)[1])), timeout=2):
+            opened.append(url)
+    monkeypatch.setattr(server.webbrowser,'open',open_browser)
+    monkeypatch.setattr(server.ThreadingHTTPServer,'serve_forever',lambda self:None)
+    server.serve(Ledger(tmp_path),port=0,open_browser=True)
+    assert len(opened)==1 and opened[0].startswith('http://127.0.0.1:')
+    with pytest.raises(ValueError):
+        server.serve(Ledger(tmp_path),host='0.0.0.0',open_browser=True)
+    assert len(opened)==1
+
+
+@pytest.fixture
+def dashboard_api(tmp_path):
+    from types import SimpleNamespace
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from colab_hub.watcher import GPUWatcherManager
+    fake = FakeHub()
+    ledger = Ledger(tmp_path, HFStore('datasets/ns/private', api=fake))
+    calls = []
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[-1] == 'usage':
+            return _result(USAGE)
+        if cmd[-1] == 'sessions':
+            return _result(SESSIONS)
+        if 'stop' in cmd:
+            return _result()
+        raise AssertionError('unexpected CLI operation')
+    manager = GPUWatcherManager(ledger, runner=run)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(ledger,manager))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    def request(path, body=None, status=200, **headers):
+        defaults = {'Origin':f'http://127.0.0.1:{server.server_port}', 'Sec-Fetch-Site':'same-origin',
+                    'Content-Type':'application/json', **headers}
+        conn = HTTPConnection('127.0.0.1', server.server_port, timeout=10)
+        try:
+            data = json.dumps(body) if body is not None and not isinstance(body,bytes) else body
+            conn.request('POST' if body is not None else 'GET', '/api/v1/'+path if path else '/', data,
+                         {k:v for k,v in defaults.items() if v is not None})
+            response = conn.getresponse()
+            raw = response.read().decode()
+            assert response.status == status, (response.status, path, raw)
+            return json.loads(raw) if path else raw
+        finally:
+            conn.close()
+    try:
+        yield SimpleNamespace(request=request, ledger=ledger, calls=calls, fake=fake)
+    finally:
+        manager.close(); server.shutdown(); thread.join(timeout=2); server.server_close()
+
+
+def test_dashboard_controls_and_origin_barrier(dashboard_api):
+    api = dashboard_api.request
+    html = api('')
+    assert all(s in html for s in ('Fishlab', '添加账号', '授权登录', '打开 Google 授权页', '完成授权', '停掉在线卡',
+        '退役', '一键生成 Stage 1a 实验队列', '新建单个任务', '授权放行', '重新排队', '拆 4 片', '回收租约',
+        '一键派发到 CLI 卡', '一键刷新全部余额', '复制引导代码', '仅本地模式'))
+    assert api('status')['connection'] == dict(hf_repo_type='dataset', hf_repo_id='ns/private', healthy=True)
+    for path in ('accounts/add', 'accounts/retire', 'cli/login/start', 'cli/login/finish', 'cli/watch/start',
+                 'cli/watch/stop', 'cli/sync', 'cli/stop', 'cli/launch', 'tasks/preset/stage1a', 'tasks/add',
+                 'tasks/activate', 'tasks/pause', 'tasks/cancel', 'tasks/requeue', 'tasks/split-eval', 'leases/reclaim'):
+        for header in ({'Origin':None}, {'Origin':'http://localhost'}, {'Host':'other.invalid'},
+                       {'Sec-Fetch-Site':'cross-site'}, {'Sec-Fetch-Site':None}):
+            assert api(path,{},403,**header)['error_code']=='forbidden_origin'
+        api(path,{},415,**{'Content-Type':'text/plain'})
+        for invalid in (b'{', b'[]', b'{"alias":"a","alias":"b"}', b'{"priority":NaN}', b' ' * 8200):
+            api(path,invalid,400)
+    assert not dashboard_api.fake.commits and not dashboard_api.calls
+
+
+def test_dashboard_accounts_and_adc_single_use_consent(dashboard_api,monkeypatch,tmp_path):
+    from colab_hub import profiles
+    from types import SimpleNamespace
+    import os
+    api, ledger = dashboard_api.request, dashboard_api.ledger
+    row = api('accounts/add',dict(alias='new',type='white',no_drive=True,balance_note='test'))
+    assert not row['drive_trusted'] and not row['warranty_end_at'] and row['login_required']
+    assert 'colab_adc_file' not in row and 'colab_config' not in row
+    black = api('accounts/add',dict(alias='black',type='black',colab_auth_mode='oauth2',proxy_url='http://127.0.0.1:3010'))
+    assert (datetime.fromisoformat(black['warranty_end_at']) - datetime.fromisoformat(black['connected_at'])).days==3
+    assert not black['drive_trusted'] and not black['login_required']
+    api('accounts/add',dict(alias='bad',type='white',colab_adc_file='outside.json'),400)
+    api('cli/login/start',dict(alias='black'),400)
+    seen=[]
+    class Flow:
+        oauth2session = SimpleNamespace(scope=None)
+        credentials = SimpleNamespace(client_id='test-client', client_secret='mock-only',refresh_token='mock-only')
+        def fetch_token(self,code,timeout):
+            seen.append(code)
+            if code == 'invalid-one-use':
+                raise RuntimeError(code)
+            return {'scope':'https://www.googleapis.com/auth/colaboratory'}
+    monkeypatch.setattr(profiles,'begin_consent',lambda account:(Flow(),'https://accounts.google.com/o/oauth2/auth?state=test'))
+    path = tmp_path/'profiles'/'new'/'adc_credentials.json'
+    def start():
+        result = api('cli/login/start',dict(alias='new'))
+        assert result['authorization_url'].startswith('https://accounts.google.com/')
+        return dict(alias='new',login_id=result['login_id'])
+    stale = start(); bad = start()
+    api('cli/login/finish',dict(**stale,code='ignored'),400)
+    assert api('cli/login/finish',dict(**bad,code='invalid-one-use'),502)=={'error_code':'login_failed'}
+    assert not path.exists()
+    body = dict(**start(),code='fake-single-use')
+    result = api('cli/login/finish',body)
+    assert result['synced'] and seen==['invalid-one-use','fake-single-use'] and 'fake-single-use' not in str(result)
+    assert json.loads(path.read_text())['type']=='authorized_user'
+    if os.name!='nt':
+        assert path.stat().st_mode & 0o777 == 0o600
+    api('cli/login/finish',body,400); api('cli/login/start',dict(alias='new'),400)
+    assert len(seen)==2 and ledger.get_account('new').cli_balance_cu==2465
+    status = api('status')
+    assert next(a for a in status['accounts'] if a['alias']=='new')['adc_ready']
+    for data in (str(status), str(dashboard_api.fake.files), ledger.path.read_text(encoding='utf8')):
+        assert 'fake-single-use' not in data and 'mock-only' not in data
+    assert 'adc_credentials' not in str(dashboard_api.fake.files)
+    assert api('accounts/retire',dict(alias='black'))['status']=='retired'
+
+
+def test_dashboard_preset_idempotence_and_queue_transitions(dashboard_api):
+    api = dashboard_api.request
+    assert api('tasks/preset/stage1a',{}) == dict(created=8,skipped=0)
+    assert len(dashboard_api.fake.commits)==1
+    rows=api('tasks')['tasks']
+    assert all(not x['authorized'] and x['status']=='planned' for x in rows)
+    by_id={x['task_id']:x for x in rows}
+    prefix='stage1a-r01-'
+    for name,dep in (('wave0','prep'),('d0-100','wave0'),('l0-100','d0-100')):
+        assert by_id[prefix+name]['depends_on']==[prefix+dep]
+    shards = [x for x in rows if x['kind']=='eval']
+    assert [x['shard'] for x in shards]==['0/4','1/4','2/4','3/4']
+    assert all(x['depends_on']==[prefix+'l0-100'] and x['eval_task']=='S0.4.eval' for x in shards)
+    prep=dict(task_id=prefix+'prep')
+    api('tasks/requeue',prep,403)
+    assert api('tasks/activate',prep)['authorized']
+    count = len(dashboard_api.fake.commits)
+    assert api('tasks/preset/stage1a',{})==dict(created=0,skipped=8)
+    assert len(dashboard_api.fake.commits)==count
+    assert dashboard_api.ledger.get_task(prep['task_id']).authorized
+    api('tasks/preset/stage1a',dict(model='qwen17'),400)
+    api('tasks/preset/stage1a',dict(shard_count=2),400)
+    assert len(api('tasks')['tasks'])==8
+    assert api('tasks/preset/stage1a',dict(run_id='next',model='qwen17',shard_count=2,durable_every=70))['created']==6
+    assert dashboard_api.ledger.get_task('next-d0-100').durable_every==70
+    for action, status in [('pause','paused'),('requeue','active'),('cancel','cancelled')]:
+        assert api('tasks/'+action,prep)['status']==status
+    task = dict(task_id='my-eval',run_id='other',kind='eval',eval_task='D0.early',priority=15,depends_on='prep, train')
+    api('tasks/add',dict(**task,authorized=True),400)
+    api('tasks/add',dict(task_id='bad',kind='train',run_id='r',arm='S0',target_steps=100),400)
+    assert api('tasks/add',task)['depends_on']==['prep','train']
+    assert [x['shard'] for x in api('tasks/split-eval',{'task_id':'my-eval'})]==[f'{i}/4' for i in range(4)]
+
+
+def test_dashboard_lease_reclaim_and_session_stop(dashboard_api):
+    api, ledger = dashboard_api.request,dashboard_api.ledger
+    ledger.add_account(Account('a','white'))
+    assert api('cli/sync',{})[0]['alias']=='a'
+    for session in ('unknown','?'):
+        api('cli/stop',dict(alias='a',session=session),400)
+    assert api('cli/stop',dict(alias='a',session='train-1'))['ok']
+    assert ledger.get_account('a').cli_active_sessions[0]['orphan']
+    api('cli/stop',dict(alias='a',session='train-1'),400)
+    assert sum('stop' in c for c in dashboard_api.calls)==1
+    for name, now, expected in [('old','2020-01-01T00:00:00Z',200),('live',None,409)]:
+        ledger.add_task(TaskSpec(name,'prepare',name)); ledger.activate_task(name)
+        ledger.claim_task(name,'worker','a',now=now)
+        status=api('leases/reclaim',dict(task_id=name),expected)
+        assert status.get('state')=='expired' if expected==200 else status['error_code']=='lease_conflict'
+
+
+def test_dashboard_async_launch_fenced_and_redacted(dashboard_api,monkeypatch):
+    from colab_hub import colab_cli
+    api,ledger=dashboard_api.request,dashboard_api.ledger
+    ledger.add_account(Account('a','white'))
+    api('cli/sync',dict(alias='a'))
+    ledger.add_task(TaskSpec('prep','prepare','r'))
+    ledger.add_task(TaskSpec('blocked','wave0','r',depends_on=('prep',)))
+    ledger.activate_task('blocked')
+    target=dict(alias='a',session='train-1',task_id='prep')
+    api('cli/launch',target,403)
+    api('cli/launch',{**target,'task_id':'blocked'},403)
+    api('cli/launch',{**target,'repo_zip':'arbitrary'},400)
+    api('cli/launch',{**target,'session':'unknown'},400)
+    assert len(dashboard_api.calls)==2
+    ledger.activate_task('prep')
+    ready,release=threading.Event(),threading.Event()
+    def launch(name,**kw):
+        assert kw['task_id']=='prep' and kw['hf_repo_type']=='dataset' and kw['repo_url_or_zip'] is None
+        ready.set(); release.wait(5)
+        raise RuntimeError('sensitive internal failure')
+    monkeypatch.setattr(colab_cli,'launch_bootstrap',launch)
+    try:
+        assert api('cli/launch',target)['status']=='launching'
+        assert ready.wait(3)
+        api('cli/launch',target,400)
+        ledger.claim_task('prep','worker','a')
+        assert api('status')['launches']['prep']['status']=='running'
+    finally:
+        release.set()
+    for _ in range(50):
+        row=api('cli/launch')['launches']['prep']
+        if row['status']=='failed':
+            break
+        time.sleep(.01)
+    assert row['error_code']=='launch_failed' and 'sensitive' not in str(row)
+
+
+def test_dashboard_imported_adc_is_local_and_login_expires(dashboard_api, tmp_path, monkeypatch):
+    from colab_hub import profiles, web_control
+    from unittest.mock import Mock
+    api = dashboard_api.request
+    imported = Ledger(tmp_path/'from-other-host', dashboard_api.ledger.store)
+    imported.add_account(Account('fresh','white',colab_auth_mode='adc'))
+    assert api('accounts')['accounts'][0]['login_required']
+    monkeypatch.setattr(profiles,'begin_consent',lambda account:(object(),'https://accounts.google.com/o/oauth2/auth'))
+    monkeypatch.setattr(web_control,'monotonic',lambda:10)
+    exchange = Mock()
+    monkeypatch.setattr(profiles,'exchange_code',exchange)
+    started=api('cli/login/start',dict(alias='fresh'))
+    account=dashboard_api.ledger.get_account('fresh')
+    assert Path(account.colab_adc_file)==tmp_path/'profiles'/'fresh'/'adc_credentials.json'
+    assert not imported.get_account('fresh').colab_adc_file
+    monkeypatch.setattr(web_control,'monotonic',lambda:611)
+    api('cli/login/finish',dict(alias='fresh',login_id=started['login_id'],code='expired'),400)
+    exchange.assert_not_called()
+    assert not Path(account.colab_adc_file).exists()
+    monkeypatch.setattr(profiles,'begin_consent',lambda account:(object(),'https://example.invalid/login'))
+    assert api('cli/login/start',dict(alias='fresh'),502)=={'error_code':'login_unavailable'}
 
 
